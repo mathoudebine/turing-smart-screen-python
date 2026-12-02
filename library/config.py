@@ -55,7 +55,8 @@ VIDEO_FACE_DEFAULT = {
     "YELLOW_UNTIL": 80,  # bars up to this value are BAR_COLOR_MID
     "RED_FROM": 95,  # between YELLOW_UNTIL and this value: blend from MID to HIGH; above: HIGH
 }
-VIDEO_FACE_DATA = {**VIDEO_FACE_DEFAULT, **(CONFIG_DATA.get("video_face") or {})}
+_video_face_user = CONFIG_DATA.get("video_face")
+VIDEO_FACE_DATA = {**VIDEO_FACE_DEFAULT, **(_video_face_user if isinstance(_video_face_user, dict) else {})}
 THEME_DATA = None
 
 

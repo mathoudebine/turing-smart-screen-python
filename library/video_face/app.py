@@ -35,7 +35,8 @@ from typing import List, Optional
 import numpy as np
 from PIL import Image
 
-from library.lcd.lcd_comm_rev_c_video import DeviceError, FatalError, LcdCommRevCVideo, to_native
+from library.lcd.lcd_comm_rev_c_video import LcdCommRevCVideo, to_native
+from library.lcd.rev_c_errors import DeviceError, FatalError, StopRequested
 from library.log import logger
 from library.video_face.render import N_BARS, UiLayer, blend
 from library.video_face.sampler import Sampler, select_sensors
@@ -128,7 +129,9 @@ class Face:
     def bring_up(self, first: bool):
         """Hello, reset, brightness, video on the screen and playing, overlay initialised."""
         dev, disp = self.dev, self.config.CONFIG_DATA["display"]
+        dev.check_stop()  # shutdown stays prompt: the stop flag is checked between the steps (and upload chunks)
         hello = dev.hello()
+        dev.check_stop()
         logger.info(f"Screen: {hello} on {dev.port}")
         if dev.rom_version != TESTED_ROM:
             logger.warning(f"ROM version {dev.rom_version}: only ROM {TESTED_ROM} was tested with the video face")
@@ -136,10 +139,14 @@ class Face:
             dev.soft_reset()  # the screen is not rebooted
         else:
             dev.stop_video()
+        dev.check_stop()
         dev.set_brightness(disp.get("BRIGHTNESS", 50))
         dev.options(0, 0, 0)
+        dev.check_stop()
         self.ensure_and_play()
+        dev.check_stop()
         self.sampler.first_sample.wait(2 * self.settings.sample_period + 1)
+        dev.check_stop()
         st = dev.init_overlay(self.native())
         logger.info(f"Overlay initialised: needReSend={st.need_resend} renderCnt={st.render_cnt}")
 
@@ -153,6 +160,7 @@ class Face:
     def run(self, stop: threading.Event):
         s = self.settings
         self.dev = LcdCommRevCVideo(self.config.CONFIG_DATA["config"].get("COM_PORT", "AUTO"))
+        self.dev.stop_requested = stop.is_set
         self.bring_up(first=True)
 
         connected = True
@@ -168,6 +176,8 @@ class Face:
                 try:
                     self.dev.reconnect()
                     self.bring_up(first=False)
+                except StopRequested:
+                    break
                 except DeviceError as e:
                     backoff = min(backoff * 2, BACKOFF_MAX)
                     last_error = time.monotonic()
@@ -252,6 +262,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(ensure_video(reverse, rebuild=True))
         else:
             run_screen(config, settings)
+    except StopRequested:
+        logger.info("stopped during startup")
+        return 0
     except FatalError as e:
         logger.error(str(e))
         return e.exit_code

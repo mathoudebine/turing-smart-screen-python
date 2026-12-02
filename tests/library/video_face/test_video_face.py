@@ -7,7 +7,8 @@ from unittest import mock
 import numpy as np
 
 from library.config import VIDEO_FACE_DEFAULT
-from library.lcd.lcd_comm_rev_c_video import FatalError, MAX_VIDEO_BYTES
+from library.lcd.lcd_comm_rev_c_video import MAX_VIDEO_BYTES
+from library.lcd.rev_c_errors import FatalError
 from library.video_face import video
 from library.video_face.render import UiLayer, clean, row_centres
 from library.video_face.sampler import Sampler, select_sensors
@@ -70,6 +71,29 @@ class TestSettings(unittest.TestCase):
                     dict(BLUE_UNTIL=70), dict(RED_FROM=101), dict(YELLOW_UNTIL=60)):
             with self.subTest(bad=bad), self.assertRaises(FatalError):
                 settings(**bad)
+
+
+class TestConfigGuard(unittest.TestCase):
+    def test_non_mapping_video_face_section_is_ignored(self):
+        import importlib
+        import yaml
+        import library.config as cfg
+        real = yaml.safe_load
+
+        def load(stream):
+            data = real(stream)
+            if isinstance(data, dict) and "config" in data and "display" in data:  # config.yaml
+                data["video_face"] = self.bad
+            return data
+
+        try:
+            for self.bad in ("oops", ["a"], 3, None, {"ROWS": ["CPU"]}):
+                with self.subTest(bad=self.bad), mock.patch("yaml.safe_load", side_effect=load):
+                    importlib.reload(cfg)  # must not raise
+                    expected = dict(VIDEO_FACE_DEFAULT, **(self.bad if isinstance(self.bad, dict) else {}))
+                    self.assertEqual(cfg.VIDEO_FACE_DATA, expected)
+        finally:
+            importlib.reload(cfg)
 
 
 class TestRender(unittest.TestCase):

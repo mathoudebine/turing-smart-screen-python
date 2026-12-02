@@ -28,13 +28,15 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Iterator, Optional
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from library.lcd.lcd_comm_rev_c_video import MAX_VIDEO_BYTES, FatalError
+from library.lcd.lcd_comm_rev_c_video import MAX_VIDEO_BYTES
+from library.lcd.rev_c_errors import FatalError
 from library.log import logger
 
 SIZE = 480
@@ -59,27 +61,6 @@ STRANDS = [
     ((15, 110, 200), -14, 1.8),
 ]
 R0 = 214.0
-
-
-def build_background() -> np.ndarray:
-    """Dark navy radial gradient with a faint, static dot texture. Returns HxWx3 uint8."""
-    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
-    d = np.hypot(xx - CENTER + 0.5, yy - CENTER + 0.5) / (SIZE / 2)
-    t = np.clip(d, 0, 1.2)
-    centre = np.array([12, 18, 62], np.float32)
-    edge = np.array([6, 7, 34], np.float32)
-    bg = centre + (edge - centre) * (t[..., None] ** 1.5)
-    bg[d > 1.0] = edge
-
-    rng = np.random.default_rng(26)
-    n = 900
-    ang = rng.uniform(0, 2 * np.pi, n)
-    rad = np.sqrt(rng.uniform(0, 1, n)) * (R0 - 22)
-    px = np.clip((CENTER + rad * np.cos(ang)).astype(int), 0, SIZE - 1)
-    py = np.clip((CENTER + rad * np.sin(ang)).astype(int), 0, SIZE - 1)
-    boost = rng.uniform(8, 26, n)[:, None] * np.array([0.35, 0.8, 1.0], np.float32)
-    bg[py, px] += boost
-    return np.clip(bg, 0, 255).astype(np.uint8)
 
 
 def build_background() -> np.ndarray:
@@ -198,12 +179,15 @@ def rotation_filter(reverse: bool) -> str:
 
 def user_cache_dir() -> Path:
     """Per-user cache directory of the generated assets (not the source tree)."""
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Caches"
-    else:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    try:
+        if os.name == "nt":
+            base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        elif sys.platform == "darwin":
+            base = Path.home() / "Library" / "Caches"
+        else:
+            base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    except (RuntimeError, KeyError, OSError):  # Path.home() fails without HOME / passwd entry
+        base = Path(tempfile.gettempdir())
     return base / "turing-smart-screen-python"
 
 
@@ -227,9 +211,12 @@ def encode(frames: Iterator[np.ndarray], out: Path, reverse: bool, crf: int, rot
            "-s", f"{SIZE}x{SIZE}", "-r", str(fps), "-i", "-", "-vf", vf, "-c:v", "libx264", "-profile:v", "main",
            "-pix_fmt", "yuv420p", "-crf", str(crf), "-preset", "slow", "-g", str(fps), "-an",
            "-movflags", "+faststart", "-f", "mp4", str(out)]
+    # stderr goes to a temp file: a pipe nobody reads while frames are written could fill up and block ffmpeg
+    errfile = tempfile.TemporaryFile()
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errfile)
     except OSError as e:
+        errfile.close()
         raise FatalError(f"cannot run ffmpeg: {e}") from e
     try:
         try:
@@ -242,21 +229,25 @@ def encode(frames: Iterator[np.ndarray], out: Path, reverse: bool, crf: int, rot
                 proc.stdin.close()
             except OSError:
                 pass
-        err = proc.stderr.read().decode(errors="replace").strip()
-        if proc.wait() != 0:
+        code = proc.wait()
+        errfile.seek(0)
+        err = errfile.read(4000).decode(errors="replace").strip()
+        if code != 0:
             raise FatalError(f"ffmpeg failed: {err or 'no error output'}")
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-        proc.stderr.close()
+        errfile.close()
 
 
 def build_video(out: Path, reverse: bool) -> Path:
     """Encode the loop into `out` (atomically), re-encoding at a higher CRF until it fits the storage of the
     screen. Leaves no partial file behind. Raises FatalError if it cannot be made small enough."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".tmp.mp4")
+    fd, tmp_name = tempfile.mkstemp(prefix=out.stem + ".", suffix=".tmp.mp4", dir=out.parent)  # unique per run
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
         for crf in CRF_LADDER:
             logger.info(f"Encoding the video face loop (CRF {crf})...")
