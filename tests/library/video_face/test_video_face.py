@@ -118,6 +118,40 @@ class TestRender(unittest.TestCase):
         col = img[:, 140 + 25 * 7 + 1, 3]
         self.assertEqual(int((col[130:190] > 0).sum()), 48)
 
+    def _bar(self, v):
+        """RGB column of the newest bar of the first row (centre line y=160) for a single 3-row render."""
+        s = settings()
+        img = UiLayer(s.rows, s.colors).render([[v], [0.0], [0.0]])
+        col = img[:, 140 + 25 * 7 + 1]
+        ys = np.nonzero(col[130:190, 3])[0] + 130
+        return col[ys[0]:ys[-1] + 1, :3]
+
+    def test_bar_is_a_gradient_by_level(self):
+        low, mid, high = (tuple(settings().colors.color(v)) for v in (0, 70, 100))
+        col = self._bar(80.0)
+        self.assertEqual(len(col), 38)
+        self.assertEqual(tuple(col[len(col) // 2]), low)  # near the centre
+        self.assertEqual(tuple(col[0]), mid)  # tips are yellow, level 80 %
+        self.assertEqual(tuple(col[-1]), mid)
+        self.assertFalse(any(tuple(p) == high for p in col))
+
+    def test_full_bar_has_red_tips(self):
+        col = self._bar(100.0)
+        self.assertEqual(len(col), 48)
+        high = tuple(settings().colors.color(100))
+        self.assertEqual(tuple(col[0]), high)
+        self.assertEqual(tuple(col[-1]), high)
+        self.assertEqual(tuple(col[24]), tuple(settings().colors.color(0)))
+
+    def test_low_bar_is_all_blue_and_gradient_is_symmetric(self):
+        low = tuple(settings().colors.color(0))
+        col = self._bar(30.0)
+        self.assertTrue(all(tuple(p) == low for p in col))
+        full = self._bar(100.0)
+        self.assertEqual(full.tolist(), full[::-1].tolist())
+        even = self._bar(80.0)
+        self.assertEqual(even.tolist(), even[::-1].tolist())
+
 
 class FakeSensors:
     class Cpu:

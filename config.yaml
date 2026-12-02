@@ -93,8 +93,10 @@ video_face:
   REMOTE_DIR: /root/video/
   REMOTE_PREFIX: video_face_
 
-  # Bar colors [R, G, B] by value (%): LOW up to BLUE_UNTIL, blend to MID until YELLOW_FROM, MID until YELLOW_UNTIL,
-  # blend to HIGH until RED_FROM, HIGH above
+  # Bar colors [R, G, B]: bars are a vertical gradient, the colour of each pixel row depends on its level (%, distance
+  # from the centre line relative to the max bar height), not on the bar value, so a bar "stops" at the colour of its
+  # level. LOW up to BLUE_UNTIL, blend to MID until YELLOW_FROM, MID until YELLOW_UNTIL, blend to HIGH until RED_FROM,
+  # HIGH above
   BAR_COLOR_LOW: [25, 160, 230]
   BAR_COLOR_MID: [255, 215, 40]
   BAR_COLOR_HIGH: [255, 50, 40]

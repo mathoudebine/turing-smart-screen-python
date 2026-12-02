@@ -65,6 +65,14 @@ def _text_layer(size, x, cy, text, font, color, anchor):
     return layer
 
 
+def gradient_strip(colors: BarColors) -> np.ndarray:
+    """(BAR_H, 3) RGB column for a full-height bar: each pixel row is coloured by its level, the distance from the
+    centre line as a % of the max half-height, so the strip is mirror symmetric. A bar is a centred slice of it."""
+    half = BAR_H / 2
+    levels = [abs(i + 0.5 - half) / half * 100 for i in range(BAR_H)]
+    return np.array([colors.color(lv) for lv in levels], np.uint8)
+
+
 class UiLayer:
     """Upright 480x480 straight-alpha RGBA overlay."""
 
@@ -72,12 +80,12 @@ class UiLayer:
         self.rows = list(rows)
         self.centres = row_centres(len(self.rows))
         self.colors = colors
+        self.strip = gradient_strip(colors)
         self.f_label = ImageFont.truetype(FONT_REG, 26)
         self.f_pct = ImageFont.truetype(FONT_BOLD, 30)
 
     def render(self, histories: Sequence[Sequence[Value]]) -> np.ndarray:
-        im = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
+        bars = np.zeros((SIZE, SIZE, 4), np.uint8)
         text = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
         for label, cy, hist in zip(self.rows, self.centres, histories):
             vals = [clean(v) for v in hist]
@@ -86,14 +94,18 @@ class UiLayer:
                 x = BARS_X + k * (BAR_W + BAR_GAP)
                 bh = 2 if v is None else max(2, round(BAR_H * min(max(v, 0), 100) / 100))
                 top = cy - bh // 2  # symmetric around the row's centre line
-                color = UNAVAILABLE_BAR if v is None else self.colors.color(v)
-                d.rectangle([x, top, x + BAR_W - 1, top + bh - 1], fill=color + (255,))
+                if v is None:
+                    bars[top:top + bh, x:x + BAR_W] = UNAVAILABLE_BAR + (255,)
+                else:  # centred slice of the vertical gradient: colour depends on the level, not on the value
+                    s = BAR_H // 2 - bh // 2
+                    bars[top:top + bh, x:x + BAR_W, :3] = self.strip[s:s + bh, None, :]
+                    bars[top:top + bh, x:x + BAR_W, 3] = 255
             pct = "N/A" if vals[-1] is None else f"{round(vals[-1])}%"
             text = Image.alpha_composite(text, _text_layer((SIZE, SIZE), LABEL_X, cy, label, self.f_label,
                                                            (170, 200, 225), "l"))
             text = Image.alpha_composite(text, _text_layer((SIZE, SIZE), PCT_RIGHT, cy, pct, self.f_pct,
                                                            (255, 255, 255), "r"))
-        return np.asarray(Image.alpha_composite(im, text))
+        return np.asarray(Image.alpha_composite(Image.fromarray(bars, "RGBA"), text))
 
 
 def blend(frame_rgb: np.ndarray, rgba: np.ndarray) -> np.ndarray:

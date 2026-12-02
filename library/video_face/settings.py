@@ -31,7 +31,8 @@ Color = Tuple[int, int, int]
 
 @dataclass(frozen=True)
 class BarColors:
-    """Bar colour by value (%): solid `low` up to blue_until, blend to `mid` until yellow_from, solid `mid` until
+    """Bar colour by level (%, the distance from the bar's centre line relative to the max bar height; the same
+    function maps a level to a colour): solid `low` up to blue_until, blend to `mid` until yellow_from, solid `mid` until
     yellow_until, blend to `high` until red_from, solid `high` above."""
     low: Color
     mid: Color
