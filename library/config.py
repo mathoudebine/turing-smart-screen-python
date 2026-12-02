@@ -40,6 +40,30 @@ MAIN_DIRECTORY = Path(__file__).parent.parent.resolve()
 FONTS_DIR = str(MAIN_DIRECTORY / "res" / "fonts") + "/"
 CONFIG_DATA = load_yaml(MAIN_DIRECTORY / "config.yaml")
 THEME_DEFAULT = load_yaml(MAIN_DIRECTORY / "res/themes/default.yaml")
+
+# Optional "video_face" section of config.yaml, only used by video-face-rev-c.py (see res/docs/rev-c-video-face.md)
+VIDEO_FACE_DEFAULT = {
+    "ROWS": ["CPU", "GPU", "RAM"],  # rows to display, among CPU / GPU / RAM
+    "SAMPLE_PERIOD": 0.5,  # seconds between sensor samples (one new bar each)
+    "REMOTE_DIR": "/root/video/",  # directory of the screen where the video is stored
+    "REMOTE_PREFIX": "video_face_",  # name prefix of the video on the screen (older ones with it are replaced)
+    # Bar colours by level (%, 0 = centre line of the row, 100 = max bar extent): [level, [R, G, B]] stops, sorted,
+    # from 0 to 100, colours are linearly interpolated between stops
+    "BAR_GRADIENT": [
+        [0, [25, 160, 230]],  # light blue
+        [25, [25, 160, 230]],  # light blue until 25 %
+        [35, [110, 210, 240]],  # light cyan
+        [42, [235, 245, 205]],  # pale cream (bright bridge, avoids a muddy blue-yellow mix)
+        [50, [255, 235, 90]],  # pale yellow
+        [60, [255, 210, 40]],  # golden yellow
+        [70, [255, 170, 30]],  # amber
+        [82, [255, 120, 25]],  # orange
+        [94, [255, 50, 40]],  # red
+        [100, [255, 50, 40]],
+    ],
+}
+_video_face_user = CONFIG_DATA.get("video_face")
+VIDEO_FACE_DATA = {**VIDEO_FACE_DEFAULT, **(_video_face_user if isinstance(_video_face_user, dict) else {})}
 THEME_DATA = None
 
 

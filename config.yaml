@@ -78,3 +78,33 @@ display:
   # This behavior causes the display to disconnect/reconnect, and the COM port to change.
   # On some displays (like rev. A) it can be an issue, in this case change the value to "false".
   RESET_ON_STARTUP: true
+
+# Optional: only used by video-face-rev-c.py (animated video face for the 2.1" round rev C screen)
+# See res/docs/rev-c-video-face.md. All keys are optional, the values below are the defaults.
+video_face:
+  # Rows to display, top to bottom, among CPU / GPU / RAM
+  ROWS: [CPU, GPU, RAM]
+
+  # Seconds between sensor samples (one new bar each time)
+  SAMPLE_PERIOD: 0.5
+
+  # Directory of the screen where the video is stored, and name prefix of the video file in it.
+  # Older videos with this prefix are deleted when a new one is uploaded (the storage is only about 1.2 MB)
+  REMOTE_DIR: /root/video/
+  REMOTE_PREFIX: video_face_
+
+  # Bar colours: bars are a vertical gradient (like btop), the colour of each pixel row depends on its level (%, distance
+  # from the centre line relative to the max bar height), not on the bar value, so a bar "stops" at the colour of its
+  # level. List of [level %, [R, G, B]] stops, sorted by level, from 0 to 100; colours are linearly interpolated
+  # between stops. Replaces the former BAR_COLOR_* / *_UNTIL / *_FROM keys (ignored with a warning if still present)
+  BAR_GRADIENT:
+    - [0,   [25, 160, 230]]   # light blue
+    - [25,  [25, 160, 230]]   # light blue until 25 %
+    - [35,  [110, 210, 240]]  # light cyan
+    - [42,  [235, 245, 205]]  # pale cream (bright bridge, avoids a muddy blue-yellow mix)
+    - [50,  [255, 235, 90]]   # pale yellow
+    - [60,  [255, 210, 40]]   # golden yellow
+    - [70,  [255, 170, 30]]   # amber
+    - [82,  [255, 120, 25]]   # orange
+    - [94,  [255, 50, 40]]    # red
+    - [100, [255, 50, 40]]
