@@ -363,13 +363,15 @@ class LcdCommRevC(LcdComm):
                                    payload=bytearray(self._generate_full_image(image)),
                                    readsize=1024)
                 self._send_command(Command.QUERY_STATUS, readsize=1024)
+                # The display expects the render count of partial updates to restart at 0 after each full frame
+                Count.Start = 0
         else:
             with self.update_queue_mutex:
                 img, pyd = self._generate_update_image(image, x, y, Count.Start, Command.UPDATE_BITMAP)
                 self._send_command(Command.SEND_PAYLOAD, payload=pyd)
                 self._send_command(Command.SEND_PAYLOAD, payload=img)
                 self._send_command(Command.QUERY_STATUS, readsize=1024)
-            Count.Start += 1
+                Count.Start += 1
 
     def _generate_full_image(self, image: Image.Image) -> bytes:
         if self.sub_revision == SubRevision.REV_8INCH:
@@ -460,8 +462,9 @@ class LcdCommRevC(LcdComm):
         payload.extend(Padding.NULL.value * 3)
         payload.extend(count.to_bytes(4, 'big'))
 
-        if len(img_raw_data) > 250:
-            img_raw_data = bytearray(b'\x00').join(chunked(bytes(img_raw_data), 249))
+        # The display reads 249 data bytes per 250-byte packet, the last byte of each packet being a separator.
+        # The "ef69" terminator is part of this data stream, so it must be added before chunking.
         img_raw_data += b'\xef\x69'
+        img_raw_data = bytearray(b'\x00').join(chunked(bytes(img_raw_data), 249))
 
         return img_raw_data, payload
