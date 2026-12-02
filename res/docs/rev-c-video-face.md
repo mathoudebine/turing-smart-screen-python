@@ -3,7 +3,7 @@
 ![Preview of the video face (rendered from code with a fake load)](rev-c-video-face.gif)
 
 `video-face-rev-c.py` shows an animated face (flame ring, sparkles, CPU / GPU / RAM rows with a scrolling bar history)
-on the 2.1" round (480x480) Turing rev C screen, also sold inside some all-in-one liquid coolers. It is not a theme.
+on the 2.1" round (480x480) Turing rev C screen. It is not a theme.
 
 The animated background is a **video stored on the screen and decoded by the screen itself**. The computer only sends
 small incremental *video overlay* updates (labels, bars, percentages) every 0.5 s, so the load is very low and the
@@ -83,7 +83,7 @@ other ROM versions or models are untested (a warning is logged for another ROM).
   `EF 69` terminator is part of that stream, so it must be chunked together with the payload. The old
   `LcdCommRevC._generate_update_image` chunked only the payload; updates whose raw length n satisfies n = 248 or 0
   (mod 249) (248, 249, 497, 498, ...) lost the terminator, plus n = 250 under the old `> 250` threshold. The status
-  then showed a sticky `needReSend:1`. See the `fix-rev-c-partial-update-framing` change.
+  then showed a sticky `needReSend:1`. The fix is in `_generate_update_image` (upstream PR #1149).
 - **Count**: the update count must restart at 0 after every full frame or full overlay init and rise by exactly 1.
   `needReSend:1` is only cleared by a full frame or overlay init, which is what the program does on any bad status.
 - **Status**: `QUERY_STATUS` returns `needReSend:N|renderCnt:M`. `renderCnt` rises about 30 per second while the video
