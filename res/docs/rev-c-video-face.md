@@ -35,8 +35,11 @@ Stop with Ctrl-C (or SIGTERM): the video keeps looping on the screen with the la
 ## Configuration
 The optional `video_face:` section of `config.yaml` (defaults shown in `config.yaml`, loaded by `library/config.py`):
 rows to show and their order, sample period, directory and name prefix of the video on the screen, and the bar colours.
-Bars are coloured by their own value: 0-50 % light blue, 50-65 % blend to yellow, 65-80 % solid yellow, 80-95 % blend
-to red, 95-100 % solid red (`BLUE_UNTIL`, `YELLOW_FROM`, `YELLOW_UNTIL`, `RED_FROM`, `BAR_COLOR_*`).
+Bars are vertical gradients (like btop): the colour of each pixel row depends on its level, the distance from the
+centre line as a percentage of the maximum bar height, not on the bar's value. Level 0-50 % is light blue, 50-65 %
+blends to yellow, 65-80 % is solid yellow, 80-95 % blends to red, 95-100 % is solid red (`BLUE_UNTIL`, `YELLOW_FROM`,
+`YELLOW_UNTIL`, `RED_FROM`, `BAR_COLOR_*`). A 30 % bar is all blue, an 80 % bar goes from blue at the centre to yellow
+at its tips, and only bars above 80 % get red tips.
 
 ## Errors and exit codes
 - The video is checked against the storage limit of the screen **before anything is deleted or written** there; it is
