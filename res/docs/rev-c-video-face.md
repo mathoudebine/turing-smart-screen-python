@@ -38,24 +38,26 @@ rows to show and their order, sample period, directory and name prefix of the vi
 Bars are vertical gradients (like btop): the colour of each pixel row depends on its level, the distance from the
 centre line as a percentage of the maximum bar height, not on the bar's value. `BAR_GRADIENT` is a list of
 `[level %, [R, G, B]]` stops, sorted by level and covering 0 to 100; colours are linearly interpolated between stops.
-The default is light blue up to 40 %, then pale yellow (55 %), golden yellow (65 %), amber (75 %), orange (85 %) and red
-(95-100 %):
+The default is light blue up to 25 %, light cyan (35 %), pale cream (42 %, a bright bridge that avoids a muddy
+blue-yellow mix), pale yellow (50 %), golden yellow (60 %), amber (70 %), orange (82 %) and red (94-100 %):
 
 ```yaml
 video_face:
   BAR_GRADIENT:
     - [0,   [25, 160, 230]]   # light blue
-    - [40,  [25, 160, 230]]   # light blue until 40 %
-    - [55,  [255, 235, 90]]   # pale yellow
-    - [65,  [255, 210, 40]]   # golden yellow
-    - [75,  [255, 170, 30]]   # amber
-    - [85,  [255, 120, 25]]   # orange
-    - [95,  [255, 50, 40]]    # red
+    - [25,  [25, 160, 230]]   # light blue until 25 %
+    - [35,  [110, 210, 240]]  # light cyan
+    - [42,  [235, 245, 205]]  # pale cream (bright bridge, avoids a muddy blue-yellow mix)
+    - [50,  [255, 235, 90]]   # pale yellow
+    - [60,  [255, 210, 40]]   # golden yellow
+    - [70,  [255, 170, 30]]   # amber
+    - [82,  [255, 120, 25]]   # orange
+    - [94,  [255, 50, 40]]    # red
     - [100, [255, 50, 40]]
 ```
 
 To change the look, edit, add or remove stops (at least 2, first level 0, last level 100, levels strictly increasing,
-RGB 0-255); an invalid list is a configuration error (exit code `2`). A 40 % bar is all blue, an 80 % bar goes from blue
+RGB 0-255); an invalid list is a configuration error (exit code `2`). A 25 % bar is all blue, an 80 % bar goes from blue
 at the centre to amber/orange at its tips, and only bars near 100 % get red tips. The former `BAR_COLOR_*`,
 `BLUE_UNTIL`, `YELLOW_FROM`, `YELLOW_UNTIL` and `RED_FROM` keys are ignored (a warning is logged once).
 
