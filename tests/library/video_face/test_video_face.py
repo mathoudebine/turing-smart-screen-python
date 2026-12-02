@@ -15,7 +15,8 @@ from library.video_face.sampler import Sampler, select_sensors
 from library.video_face.settings import from_config
 
 # Deliberately the documented defaults, so a change of the defaults is noticed by the tests
-LOW, MID, HIGH = (25, 160, 230), (255, 215, 40), (255, 50, 40)
+BLUE, PALE, GOLD, AMBER, ORANGE, RED = ((25, 160, 230), (255, 235, 90), (255, 210, 40), (255, 170, 30),
+                                        (255, 120, 25), (255, 50, 40))
 
 
 def settings(**overrides):
@@ -26,30 +27,26 @@ class TestBarColors(unittest.TestCase):
     def setUp(self):
         self.colors = settings().colors
 
-    def test_bands(self):
+    def test_stops(self):
         c = self.colors.color
-        for v in (-5, 0, 25, 50):
-            self.assertEqual(c(v), LOW)  # 0-50: blue
-        for v in (65, 70, 80):
-            self.assertEqual(c(v), MID)  # 65-80: yellow
-        for v in (95, 99, 100, 120):
-            self.assertEqual(c(v), HIGH)  # 95-100: red
+        for v in (-5, 0, 25, 40):
+            self.assertEqual(c(v), BLUE)  # blue until 40 %
+        for v, col in ((55, PALE), (65, GOLD), (75, AMBER), (85, ORANGE), (95, RED), (100, RED), (120, RED)):
+            self.assertEqual(c(v), col)
 
-    def test_blends(self):
+    def test_midpoints(self):
         c = self.colors.color
-        mid_blue_yellow = c(57.5)  # halfway between 50 and 65
-        self.assertEqual(mid_blue_yellow, tuple(int(round((a + b) / 2)) for a, b in zip(LOW, MID)))
-        mid_yellow_red = c(87.5)  # halfway between 80 and 95
-        self.assertEqual(mid_yellow_red, tuple(int(round((a + b) / 2)) for a, b in zip(MID, HIGH)))
-        self.assertNotEqual(c(50.1), LOW)
-        self.assertNotEqual(c(64.9), MID)
+        for v, (c0, c1) in ((47.5, (BLUE, PALE)), (60, (PALE, GOLD)), (70, (GOLD, AMBER)), (80, (AMBER, ORANGE)),
+                            (90, (ORANGE, RED))):
+            self.assertEqual(c(v), tuple(int(round((a + b) / 2)) for a, b in zip(c0, c1)))
+        self.assertNotEqual(c(40.1), BLUE)
+        self.assertNotEqual(c(94.9), RED)
 
-    def test_custom_thresholds(self):
-        colors = settings(BLUE_UNTIL=10, YELLOW_FROM=10, YELLOW_UNTIL=20, RED_FROM=20).colors
-        self.assertEqual(colors.color(10), LOW)
-        self.assertEqual(colors.color(15), MID)
-        self.assertEqual(colors.color(20), MID)
-        self.assertEqual(colors.color(21), HIGH)
+    def test_custom_gradient(self):
+        colors = settings(BAR_GRADIENT=[[0, [0, 0, 0]], [50.5, [100, 200, 50]], [100, [255, 255, 255]]]).colors
+        self.assertEqual(colors.color(0), (0, 0, 0))
+        self.assertEqual(colors.color(50.5), (100, 200, 50))
+        self.assertEqual(colors.color(100), (255, 255, 255))
 
 
 class TestSettings(unittest.TestCase):
@@ -67,10 +64,28 @@ class TestSettings(unittest.TestCase):
     def test_invalid_values(self):
         for bad in (dict(ROWS=[]), dict(ROWS=["CPU", "CPU"]), dict(ROWS=["DISK"]), dict(SAMPLE_PERIOD=0),
                     dict(SAMPLE_PERIOD="fast"), dict(REMOTE_DIR="video"), dict(REMOTE_PREFIX=""),
-                    dict(REMOTE_PREFIX="a/b"), dict(BAR_COLOR_LOW=[1, 2]), dict(BAR_COLOR_MID=[1, 2, 300]),
-                    dict(BLUE_UNTIL=70), dict(RED_FROM=101), dict(YELLOW_UNTIL=60)):
+                    dict(REMOTE_PREFIX="a/b"), dict(BAR_GRADIENT=None), dict(BAR_GRADIENT=[[0, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[0, [1, 2]], [100, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[0, [1, 2, 300]], [100, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[0, [1, 2, 3]], [60, [1, 2, 3]], [50, [1, 2, 3]], [100, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[10, [1, 2, 3]], [100, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[0, [1, 2, 3]], [90, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[0, [1, 2, 3]], [101, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[[0, [1, 2, 3]], [0, [1, 2, 3]], [100, [1, 2, 3]]]),
+                    dict(BAR_GRADIENT=[0, 100])):
             with self.subTest(bad=bad), self.assertRaises(FatalError):
                 settings(**bad)
+
+
+    def test_legacy_keys_are_ignored_with_one_warning(self):
+        import library.video_face.settings as mod
+        mod._legacy_warned = False
+        with self.assertLogs("root", "WARNING") as logs:
+            s = settings(BAR_COLOR_LOW=[1, 2, 3], BLUE_UNTIL=10)
+            settings(BLUE_UNTIL=10)  # only warned once
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("BAR_GRADIENT", logs.output[0])
+        self.assertEqual(s.colors.color(0), BLUE)
 
 
 class TestConfigGuard(unittest.TestCase):
@@ -127,26 +142,27 @@ class TestRender(unittest.TestCase):
         return col[ys[0]:ys[-1] + 1, :3]
 
     def test_bar_is_a_gradient_by_level(self):
-        low, mid, high = (tuple(settings().colors.color(v)) for v in (0, 70, 100))
         col = self._bar(80.0)
         self.assertEqual(len(col), 38)
-        self.assertEqual(tuple(col[len(col) // 2]), low)  # near the centre
-        self.assertEqual(tuple(col[0]), mid)  # tips are yellow, level 80 %
-        self.assertEqual(tuple(col[-1]), mid)
-        self.assertFalse(any(tuple(p) == high for p in col))
+        self.assertEqual(tuple(col[len(col) // 2]), BLUE)  # near the centre
+        for tip in (col[0], col[-1]):  # level 80 %: between amber and orange, no red
+            self.assertTrue(AMBER[1] > tip[1] > ORANGE[1], tip)
+        self.assertFalse(any(tuple(p) == RED for p in col))
+        self.assertFalse(any(p[1] < ORANGE[1] for p in col))
+
+    def test_forty_percent_bar_is_still_blue(self):
+        self.assertTrue(all(tuple(p) == BLUE for p in self._bar(40.0)))
 
     def test_full_bar_has_red_tips(self):
         col = self._bar(100.0)
         self.assertEqual(len(col), 48)
-        high = tuple(settings().colors.color(100))
-        self.assertEqual(tuple(col[0]), high)
-        self.assertEqual(tuple(col[-1]), high)
-        self.assertEqual(tuple(col[24]), tuple(settings().colors.color(0)))
+        self.assertEqual(tuple(col[0]), RED)
+        self.assertEqual(tuple(col[-1]), RED)
+        self.assertEqual(tuple(col[24]), BLUE)
 
     def test_low_bar_is_all_blue_and_gradient_is_symmetric(self):
-        low = tuple(settings().colors.color(0))
         col = self._bar(30.0)
-        self.assertTrue(all(tuple(p) == low for p in col))
+        self.assertTrue(all(tuple(p) == BLUE for p in col))
         full = self._bar(100.0)
         self.assertEqual(full.tolist(), full[::-1].tolist())
         even = self._bar(80.0)

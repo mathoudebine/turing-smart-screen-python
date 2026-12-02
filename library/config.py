@@ -47,13 +47,18 @@ VIDEO_FACE_DEFAULT = {
     "SAMPLE_PERIOD": 0.5,  # seconds between sensor samples (one new bar each)
     "REMOTE_DIR": "/root/video/",  # directory of the screen where the video is stored
     "REMOTE_PREFIX": "video_face_",  # name prefix of the video on the screen (older ones with it are replaced)
-    "BAR_COLOR_LOW": [25, 160, 230],  # light blue
-    "BAR_COLOR_MID": [255, 215, 40],  # yellow
-    "BAR_COLOR_HIGH": [255, 50, 40],  # red
-    "BLUE_UNTIL": 50,  # bars up to this value (%) are BAR_COLOR_LOW
-    "YELLOW_FROM": 65,  # between BLUE_UNTIL and this value: blend from LOW to MID
-    "YELLOW_UNTIL": 80,  # bars up to this value are BAR_COLOR_MID
-    "RED_FROM": 95,  # between YELLOW_UNTIL and this value: blend from MID to HIGH; above: HIGH
+    # Bar colours by level (%, 0 = centre line of the row, 100 = max bar extent): [level, [R, G, B]] stops, sorted,
+    # from 0 to 100, colours are linearly interpolated between stops
+    "BAR_GRADIENT": [
+        [0, [25, 160, 230]],  # light blue
+        [40, [25, 160, 230]],  # light blue until 40 %
+        [55, [255, 235, 90]],  # pale yellow
+        [65, [255, 210, 40]],  # golden yellow
+        [75, [255, 170, 30]],  # amber
+        [85, [255, 120, 25]],  # orange
+        [95, [255, 50, 40]],  # red
+        [100, [255, 50, 40]],
+    ],
 }
 _video_face_user = CONFIG_DATA.get("video_face")
 VIDEO_FACE_DATA = {**VIDEO_FACE_DEFAULT, **(_video_face_user if isinstance(_video_face_user, dict) else {})}

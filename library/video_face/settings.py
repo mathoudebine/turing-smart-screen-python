@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
 from library.lcd.lcd_comm_rev_c_video import FatalError
+from library.log import logger
 
 ROW_NAMES = ("CPU", "GPU", "RAM")
 
@@ -31,31 +32,19 @@ Color = Tuple[int, int, int]
 
 @dataclass(frozen=True)
 class BarColors:
-    """Bar colour by level (%, the distance from the bar's centre line relative to the max bar height; the same
-    function maps a level to a colour): solid `low` up to blue_until, blend to `mid` until yellow_from, solid `mid` until
-    yellow_until, blend to `high` until red_from, solid `high` above."""
-    low: Color
-    mid: Color
-    high: Color
-    blue_until: float
-    yellow_from: float
-    yellow_until: float
-    red_from: float
+    """Bar colour by level (%, the distance from the bar's centre line relative to the max bar height): a multi-stop
+    gradient, colours are linearly interpolated (sRGB) between the stops, sorted by level and covering 0..100."""
+    stops: Tuple[Tuple[float, Color], ...]
 
     def color(self, v: float) -> Color:
-        def mix(c0: Color, c1: Color, v0: float, v1: float) -> Color:
-            f = (v - v0) / (v1 - v0)
-            return tuple(int(round(a + (b - a) * f)) for a, b in zip(c0, c1))
-
-        if v <= self.blue_until:
-            return self.low
-        if v < self.yellow_from:
-            return mix(self.low, self.mid, self.blue_until, self.yellow_from)
-        if v <= self.yellow_until:
-            return self.mid
-        if v < self.red_from:
-            return mix(self.mid, self.high, self.yellow_until, self.red_from)
-        return self.high
+        stops = self.stops
+        if v <= stops[0][0]:
+            return stops[0][1]
+        for (v0, c0), (v1, c1) in zip(stops, stops[1:]):
+            if v <= v1:
+                f = (v - v0) / (v1 - v0)
+                return tuple(int(round(a + (b - a) * f)) for a, b in zip(c0, c1))
+        return stops[-1][1]
 
 
 @dataclass(frozen=True)
@@ -67,12 +56,32 @@ class Settings:
     colors: BarColors
 
 
-def _color(data: Dict[str, Any], key: str) -> Color:
-    v = data.get(key)
-    if (not isinstance(v, (list, tuple)) or len(v) != 3
-            or not all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in v)):
-        raise FatalError(f"video_face.{key} must be a list of 3 integers between 0 and 255, got {v!r}")
-    return tuple(v)
+LEGACY_COLOR_KEYS = ("BAR_COLOR_LOW", "BAR_COLOR_MID", "BAR_COLOR_HIGH", "BLUE_UNTIL", "YELLOW_FROM",
+                     "YELLOW_UNTIL", "RED_FROM")
+_legacy_warned = False
+
+
+def _gradient(data: Dict[str, Any]) -> BarColors:
+    v = data.get("BAR_GRADIENT")
+    err = "video_face.BAR_GRADIENT must be a list of [level %, [R, G, B]] stops"
+    if not isinstance(v, (list, tuple)) or len(v) < 2:
+        raise FatalError(f"{err} (at least 2), got {v!r}")
+    stops = []
+    for stop in v:
+        if (not isinstance(stop, (list, tuple)) or len(stop) != 2 or not isinstance(stop[0], (int, float))
+                or isinstance(stop[0], bool) or not isinstance(stop[1], (list, tuple))
+                or len(stop[1]) != 3 or not all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255
+                                                for c in stop[1])):
+            raise FatalError(f"{err} with 3 integers between 0 and 255 per colour, got stop {stop!r}")
+        stops.append((float(stop[0]), tuple(stop[1])))
+    levels = [lv for lv, _ in stops]
+    if any(not 0 <= lv <= 100 for lv in levels):
+        raise FatalError(f"video_face.BAR_GRADIENT levels must be between 0 and 100, got {levels!r}")
+    if any(b <= a for a, b in zip(levels, levels[1:])):
+        raise FatalError(f"video_face.BAR_GRADIENT levels must be strictly increasing, got {levels!r}")
+    if levels[0] != 0 or levels[-1] != 100:
+        raise FatalError(f"video_face.BAR_GRADIENT must start at level 0 and end at level 100, got {levels!r}")
+    return BarColors(tuple(stops))
 
 
 def _number(data: Dict[str, Any], key: str, low: float, high: float) -> float:
@@ -100,9 +109,10 @@ def from_config(data: Dict[str, Any]) -> Settings:
     if not isinstance(prefix, str) or not prefix or "/" in prefix:
         raise FatalError(f"video_face.REMOTE_PREFIX must be a non-empty file name prefix, got {prefix!r}")
 
-    colors = BarColors(_color(data, "BAR_COLOR_LOW"), _color(data, "BAR_COLOR_MID"), _color(data, "BAR_COLOR_HIGH"),
-                       _number(data, "BLUE_UNTIL", 0, 100), _number(data, "YELLOW_FROM", 0, 100),
-                       _number(data, "YELLOW_UNTIL", 0, 100), _number(data, "RED_FROM", 0, 100))
-    if not colors.blue_until <= colors.yellow_from <= colors.yellow_until <= colors.red_from:
-        raise FatalError("video_face thresholds must satisfy BLUE_UNTIL <= YELLOW_FROM <= YELLOW_UNTIL <= RED_FROM")
+    global _legacy_warned
+    legacy = [k for k in LEGACY_COLOR_KEYS if k in data]
+    if legacy and not _legacy_warned:
+        _legacy_warned = True
+        logger.warning(f"video_face: {', '.join(legacy)} are no longer used and are ignored, use BAR_GRADIENT instead")
+    colors = _gradient(data)
     return Settings(rows, _number(data, "SAMPLE_PERIOD", 0.1, 60), remote_dir, prefix, colors)
