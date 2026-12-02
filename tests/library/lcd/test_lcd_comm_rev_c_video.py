@@ -1,9 +1,12 @@
+import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from library.lcd.lcd_comm_rev_c_video import (
-    LcdCommRevCVideo, DeviceError, FatalError, MAX_VIDEO_BYTES, check_video_size, compress_px, frame_overlay_update,
+    LcdCommRevCVideo, DeviceError, FatalError, StopRequested, UploadSizeError, MAX_VIDEO_BYTES, check_video_size, compress_px, frame_overlay_update,
     parse_hello, parse_status, remote_video_name, runs, to_native, visible_list, SIZE)
 
 from .test_lcd_comm_rev_c_update_framing import device_parse
@@ -186,6 +189,62 @@ class TestDriver(unittest.TestCase):
         dev._fake.statuses = ["", ""]
         with self.assertRaises(DeviceError):
             dev.update_overlay(overlay(2))
+
+    def _upload_setup(self, size=100_000):
+        dev = TestableDriver()
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        f = pathlib.Path(d.name) / "v.mp4"
+        f.write_bytes(bytes((i * 7) % 251 for i in range(size)))
+        return dev, f
+
+    def test_upload_chunked_writes_keep_the_protocol_bytes(self):
+        dev, f = self._upload_setup()
+        data = f.read_bytes()
+        with mock.patch.object(dev, "file_size", side_effect=[0, len(data)]):
+            dev.upload(f, "/root/video/x.mp4")
+        writes = dev._fake.writes
+        self.assertGreater(len(writes), 3)  # command + several data writes
+        self.assertTrue(all(len(w) % 250 == 0 for w in writes[1:]))
+        self.assertLessEqual(max(len(w) for w in writes[1:]), 250 * 128)
+        blob = b"".join(writes[1:])
+        expected = b"".join(data[i:i + 249].ljust(250, b"\x00") for i in range(0, len(data), 249))
+        self.assertEqual(blob, expected)
+
+    def test_upload_stops_between_chunks(self):
+        dev, f = self._upload_setup()
+        dev.stop_requested = lambda: len(dev._fake.writes) >= 2
+        with mock.patch.object(dev, "file_size", return_value=0):
+            with self.assertRaises(StopRequested):
+                dev.upload(f, "/root/video/x.mp4")
+        self.assertEqual(len(dev._fake.writes), 2)
+
+    def test_upload_serial_error_is_a_device_error_not_fatal(self):
+        dev, f = self._upload_setup()
+        import serial
+        dev._fake.write = mock.Mock(side_effect=serial.SerialTimeoutException("timeout"))
+        with mock.patch.object(dev, "file_size", return_value=0):
+            with self.assertRaises(DeviceError) as ctx:
+                dev.ensure_video(f, "/root/video/", "p_")
+        self.assertNotIsInstance(ctx.exception, FatalError)
+        dev._fake.write.assert_called_once()  # no second upload attempt on a serial error
+
+    def test_ensure_video_size_mismatch_retries_once_then_fatal(self):
+        dev, f = self._upload_setup()
+        with mock.patch.object(dev, "upload", side_effect=UploadSizeError("short")) as up, \
+                mock.patch.object(dev, "list_dir", return_value=[]), \
+                mock.patch.object(dev, "file_size", return_value=0):
+            with self.assertRaises(FatalError) as ctx:
+                dev.ensure_video(f, "/root/video/", "p_", log=lambda *_: None)
+        self.assertEqual(ctx.exception.exit_code, 3)
+        self.assertEqual(up.call_count, 2)
+
+    def test_hello_does_not_sleep_after_last_attempt(self):
+        dev = TestableDriver()
+        with mock.patch("library.lcd.lcd_comm_rev_c_video.time.sleep") as sl:
+            with self.assertRaises(DeviceError):
+                dev.hello(attempts=3)
+        self.assertEqual(sl.call_count, 2)
 
 
 if __name__ == "__main__":

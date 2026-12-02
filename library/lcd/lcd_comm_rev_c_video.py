@@ -25,17 +25,19 @@
 # (gwendal-h), video overlay initialisation from maylton/turing-smart-screen-video-overlay (both GPL-3.0).
 
 import hashlib
+import itertools
 import re
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 import serial
 
 from library.lcd.lcd_comm_rev_c import LcdCommRevC, Command, SubRevision
+from library.lcd.rev_c_errors import DeviceError, FatalError, StopRequested, UploadSizeError, VideoFaceError  # noqa: F401
 from library.lcd.serialize import chunked
 from library.log import logger
 
@@ -47,28 +49,12 @@ MAX_VIDEO_BYTES = 1_100_000
 SERIAL_OPEN_ATTEMPTS = 10
 SERIAL_WRITE_TIMEOUT = 10  # seconds
 HELLO_ATTEMPTS = 5
+UPLOAD_WRITE_PACKETS = 128  # 250-byte packets per serial write during an upload (32 KB)
 
 CMD_LIST, CMD_DELETE, CMD_UPLOAD, CMD_FILE_SIZE, CMD_PLAY = 0x65, 0x66, 0x6F, 0x6E, 0x78
 CMD_INIT_OVERLAY = bytes((0xCA, 0xEF, 0x69, 0x00, 0x0E, 0x10))
 CMD_OVERLAY_VISIBLE = bytes((0xD0, 0xEF, 0x69, 0x00))
 TERMINATOR = b"\xef\x69"
-
-
-class VideoFaceError(Exception):
-    """Base class of the errors raised by the video face driver."""
-
-
-class DeviceError(VideoFaceError):
-    """Recoverable error: serial failure, unexpected or missing reply. The caller can back off and reconnect."""
-
-
-class FatalError(VideoFaceError):
-    """Unrecoverable error (configuration, unsupported screen, video too large, upload failing...): retrying the
-    same thing cannot succeed, so the caller should exit with `exit_code` and a clear message."""
-
-    def __init__(self, message: str, exit_code: int = 2):
-        super().__init__(message)
-        self.exit_code = exit_code
 
 
 @dataclass
@@ -177,6 +163,7 @@ class LcdCommRevCVideo(LcdCommRevC):
 
     def __init__(self, com_port: str = "AUTO"):
         self._lock = threading.RLock()
+        self.stop_requested = lambda: False  # type: Callable[[], bool]
         self.port = None  # type: Optional[str]
         LcdCommRevC.__init__(self, com_port, SIZE, SIZE, None)
         self.sub_revision = SubRevision.REV_2INCH
@@ -186,6 +173,10 @@ class LcdCommRevCVideo(LcdCommRevC):
         self._rc = None  # last renderCnt
         self._rc_since = time.monotonic()
         self.stats = dict(updates=0, failures=0, recoveries=0, replays=0)
+
+    def check_stop(self):
+        if self.stop_requested():
+            raise StopRequested("stop requested")
 
     # ---- serial link
     def openSerial(self):
@@ -277,7 +268,8 @@ class LcdCommRevCVideo(LcdCommRevC):
                 if rom is not None:
                     self.rom_version = rom
                     return reply
-                time.sleep(1)
+                if i < attempts - 1:
+                    time.sleep(1)
             raise DeviceError(f"no valid reply to HELLO after {attempts} attempts (last: {reply!r})")
 
     def set_brightness(self, percent: int):
@@ -327,7 +319,7 @@ class LcdCommRevCVideo(LcdCommRevC):
 
     def upload(self, local: Path, dest: str) -> float:
         """Upload a file (an existing file at `dest` is deleted first) and wait until the screen confirms it.
-        Returns the transfer time in seconds. Raises DeviceError if the screen does not store the whole file."""
+        Returns the transfer time in seconds. Raises DeviceError on a serial error and UploadSizeError if the screen does not store the whole file."""
         data = Path(local).read_bytes()
         check_video_size(len(data))
         with self._lock:
@@ -335,13 +327,16 @@ class LcdCommRevCVideo(LcdCommRevC):
                 self.delete(dest)
             t0 = time.monotonic()
             self._write(self._path_cmd(CMD_UPLOAD, dest) + len(data).to_bytes(4, "little"))
-            blob = bytearray()
-            for chunk in chunked(data, 249):
-                blob += chunk + bytes(250 - len(chunk))
+            packets = (chunk + bytes(250 - len(chunk)) for chunk in chunked(data, 249))
             try:
-                self.lcd_serial.write(bytes(blob))
+                while True:
+                    self.check_stop()
+                    piece = b"".join(itertools.islice(packets, UPLOAD_WRITE_PACKETS))
+                    if not piece:
+                        break
+                    self.lcd_serial.write(piece)  # each write has its own timeout (SERIAL_WRITE_TIMEOUT)
                 self.lcd_serial.flush()
-            except (serial.SerialException, OSError) as e:
+            except (serial.SerialException, OSError, AttributeError) as e:
                 raise DeviceError(f"serial write failed during upload: {e}") from e
             reply = b""
             end = time.monotonic() + 15
@@ -353,7 +348,7 @@ class LcdCommRevCVideo(LcdCommRevC):
             self._flush_input()
             if self.file_size(dest) != len(data):
                 self.delete(dest)  # drop the truncated file
-                raise DeviceError(f"upload of {dest} failed (screen storage full?): {self._txt(reply)!r}")
+                raise UploadSizeError(f"upload of {dest} failed (screen storage full?): {self._txt(reply)!r}")
             return seconds
 
     def ensure_video(self, local: Path, remote_dir: str, prefix: str, log=logger.info) -> str:
@@ -380,11 +375,11 @@ class LcdCommRevCVideo(LcdCommRevC):
                 log(f"uploading {local.name} ({len(data)} bytes) to {dest}")
                 try:
                     seconds = self.upload(local, dest)
-                except DeviceError as e:
+                except UploadSizeError as e:  # serial errors are not caught: the caller reconnects
                     log(f"upload failed ({e}), trying once more")
                     try:
                         seconds = self.upload(local, dest)
-                    except DeviceError as e2:
+                    except UploadSizeError as e2:
                         raise FatalError(f"cannot store the video on the screen: {e2}. Free some space in "
                                          f"{remote_dir} or reset the screen. Not retrying, to avoid wearing out "
                                          f"its flash.", exit_code=3) from e2
