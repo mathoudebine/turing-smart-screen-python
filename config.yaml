@@ -78,3 +78,27 @@ display:
   # This behavior causes the display to disconnect/reconnect, and the COM port to change.
   # On some displays (like rev. A) it can be an issue, in this case change the value to "false".
   RESET_ON_STARTUP: true
+
+# Optional: only used by video-face-rev-c.py (animated video face for the 2.1" round rev C screen)
+# See res/docs/rev-c-video-face.md. All keys are optional, the values below are the defaults.
+video_face:
+  # Rows to display, top to bottom, among CPU / GPU / RAM
+  ROWS: [CPU, GPU, RAM]
+
+  # Seconds between sensor samples (one new bar each time)
+  SAMPLE_PERIOD: 0.5
+
+  # Directory of the screen where the video is stored, and name prefix of the video file in it.
+  # Older videos with this prefix are deleted when a new one is uploaded (the storage is only about 1.2 MB)
+  REMOTE_DIR: /root/video/
+  REMOTE_PREFIX: video_face_
+
+  # Bar colors [R, G, B] by value (%): LOW up to BLUE_UNTIL, blend to MID until YELLOW_FROM, MID until YELLOW_UNTIL,
+  # blend to HIGH until RED_FROM, HIGH above
+  BAR_COLOR_LOW: [25, 160, 230]
+  BAR_COLOR_MID: [255, 215, 40]
+  BAR_COLOR_HIGH: [255, 50, 40]
+  BLUE_UNTIL: 50
+  YELLOW_FROM: 65
+  YELLOW_UNTIL: 80
+  RED_FROM: 95
