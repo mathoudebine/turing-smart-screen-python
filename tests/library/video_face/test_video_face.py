@@ -10,13 +10,14 @@ from library.config import VIDEO_FACE_DEFAULT
 from library.lcd.lcd_comm_rev_c_video import MAX_VIDEO_BYTES
 from library.lcd.rev_c_errors import FatalError
 from library.video_face import video
-from library.video_face.render import UiLayer, clean, row_centres
+from library.video_face.render import UiLayer, clean, gradient_strip, row_centres
 from library.video_face.sampler import Sampler, select_sensors
 from library.video_face.settings import from_config
 
 # Deliberately the documented defaults, so a change of the defaults is noticed by the tests
-BLUE, PALE, GOLD, AMBER, ORANGE, RED = ((25, 160, 230), (255, 235, 90), (255, 210, 40), (255, 170, 30),
-                                        (255, 120, 25), (255, 50, 40))
+BLUE, CYAN, CREAM, PALE, GOLD, AMBER, ORANGE, RED = (
+    (25, 160, 230), (110, 210, 240), (235, 245, 205), (255, 235, 90), (255, 210, 40), (255, 170, 30), (255, 120, 25),
+    (255, 50, 40))
 
 
 def settings(**overrides):
@@ -29,18 +30,32 @@ class TestBarColors(unittest.TestCase):
 
     def test_stops(self):
         c = self.colors.color
-        for v in (-5, 0, 25, 40):
-            self.assertEqual(c(v), BLUE)  # blue until 40 %
-        for v, col in ((55, PALE), (65, GOLD), (75, AMBER), (85, ORANGE), (95, RED), (100, RED), (120, RED)):
+        for v in (-5, 0, 10, 25):
+            self.assertEqual(c(v), BLUE)  # blue until 25 %
+        for v, col in ((35, CYAN), (42, CREAM), (50, PALE), (60, GOLD), (70, AMBER), (82, ORANGE), (94, RED), (100, RED),
+                       (120, RED)):
             self.assertEqual(c(v), col)
 
     def test_midpoints(self):
         c = self.colors.color
-        for v, (c0, c1) in ((47.5, (BLUE, PALE)), (60, (PALE, GOLD)), (70, (GOLD, AMBER)), (80, (AMBER, ORANGE)),
-                            (90, (ORANGE, RED))):
+        for v, (c0, c1) in ((30, (BLUE, CYAN)), (38.5, (CYAN, CREAM)), (46, (CREAM, PALE)), (55, (PALE, GOLD)),
+                            (65, (GOLD, AMBER)), (76, (AMBER, ORANGE)), (88, (ORANGE, RED))):
             self.assertEqual(c(v), tuple(int(round((a + b) / 2)) for a, b in zip(c0, c1)))
-        self.assertNotEqual(c(40.1), BLUE)
-        self.assertNotEqual(c(94.9), RED)
+        self.assertNotEqual(c(25.1), BLUE)
+        self.assertNotEqual(c(93.9), RED)
+
+    def test_no_muddy_band(self):
+        """The blue to yellow transition stays bright: no level between 25 % and 60 % is darker than both endpoints."""
+        luma = lambda col: 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2]
+        low_value = min(max(BLUE), max(PALE))
+        low_luma = min(luma(BLUE), luma(PALE))
+        strip = gradient_strip(self.colors)
+        levels = [abs(i + 0.5 - len(strip) / 2) / (len(strip) / 2) * 100 for i in range(len(strip))]
+        band = [tuple(int(x) for x in p) for p, lv in zip(strip, levels) if 25 <= lv <= 60]
+        self.assertGreater(len(band), 10)
+        for col in band:
+            self.assertGreaterEqual(max(col), low_value, col)
+            self.assertGreaterEqual(luma(col), low_luma - 1, col)
 
     def test_custom_gradient(self):
         colors = settings(BAR_GRADIENT=[[0, [0, 0, 0]], [50.5, [100, 200, 50]], [100, [255, 255, 255]]]).colors
@@ -150,8 +165,19 @@ class TestRender(unittest.TestCase):
         self.assertFalse(any(tuple(p) == RED for p in col))
         self.assertFalse(any(p[1] < ORANGE[1] for p in col))
 
-    def test_forty_percent_bar_is_still_blue(self):
-        self.assertTrue(all(tuple(p) == BLUE for p in self._bar(40.0)))
+    def test_twenty_five_percent_bar_is_still_blue(self):
+        self.assertTrue(all(tuple(p) == BLUE for p in self._bar(25.0)))
+
+    def test_forty_percent_bar_has_bright_cyan_cream_tips(self):
+        col = self._bar(40.0)
+        self.assertEqual(tuple(col[len(col) // 2]), BLUE)
+        for tip in (col[0], col[-1]):  # level 40 %: between cyan and cream
+            self.assertTrue(CYAN[0] < tip[0] < CREAM[0], tip)
+            self.assertTrue(CYAN[1] <= tip[1] <= CREAM[1], tip)
+        # no channel dip: red and green never decrease from the centre to the tip
+        half = col[len(col) // 2:]
+        self.assertTrue(all(a[0] <= b[0] and a[1] <= b[1] for a, b in zip(half, half[1:])))
+        self.assertTrue(all(p[1] >= BLUE[1] for p in col))
 
     def test_full_bar_has_red_tips(self):
         col = self._bar(100.0)
@@ -161,7 +187,7 @@ class TestRender(unittest.TestCase):
         self.assertEqual(tuple(col[24]), BLUE)
 
     def test_low_bar_is_all_blue_and_gradient_is_symmetric(self):
-        col = self._bar(30.0)
+        col = self._bar(20.0)
         self.assertTrue(all(tuple(p) == BLUE for p in col))
         full = self._bar(100.0)
         self.assertEqual(full.tolist(), full[::-1].tolist())

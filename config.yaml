@@ -99,10 +99,12 @@ video_face:
   # between stops. Replaces the former BAR_COLOR_* / *_UNTIL / *_FROM keys (ignored with a warning if still present)
   BAR_GRADIENT:
     - [0,   [25, 160, 230]]   # light blue
-    - [40,  [25, 160, 230]]   # light blue until 40 %
-    - [55,  [255, 235, 90]]   # pale yellow
-    - [65,  [255, 210, 40]]   # golden yellow
-    - [75,  [255, 170, 30]]   # amber
-    - [85,  [255, 120, 25]]   # orange
-    - [95,  [255, 50, 40]]    # red
+    - [25,  [25, 160, 230]]   # light blue until 25 %
+    - [35,  [110, 210, 240]]  # light cyan
+    - [42,  [235, 245, 205]]  # pale cream (bright bridge, avoids a muddy blue-yellow mix)
+    - [50,  [255, 235, 90]]   # pale yellow
+    - [60,  [255, 210, 40]]   # golden yellow
+    - [70,  [255, 170, 30]]   # amber
+    - [82,  [255, 120, 25]]   # orange
+    - [94,  [255, 50, 40]]    # red
     - [100, [255, 50, 40]]
