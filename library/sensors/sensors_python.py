@@ -35,6 +35,19 @@ import psutil
 
 import library.sensors.sensors as sensors
 from library.log import logger
+from library import config
+
+
+def _disk_mount_point() -> str:
+    # Get MOUNT_POINT from theme, falling back to "/" if not defined
+    try:
+        return config.THEME_DATA['STATS']['DISK']['MOUNT_POINT']
+    except (TypeError, KeyError):
+        return "/"
+
+
+def _disk_usage():
+    return psutil.disk_usage(_disk_mount_point())
 
 # AMD GPU on Linux
 try:
@@ -455,21 +468,21 @@ class Disk(sensors.Disk):
     @staticmethod
     def disk_usage_percent() -> float:
         try:
-            return psutil.disk_usage("/").percent
+            return _disk_usage().percent
         except:
             return math.nan
 
     @staticmethod
     def disk_used() -> int:  # In bytes
         try:
-            return psutil.disk_usage("/").used
+            return _disk_usage().used
         except:
             return -1
 
     @staticmethod
     def disk_free() -> int:  # In bytes
         try:
-            return psutil.disk_usage("/").free
+            return _disk_usage().free
         except:
             return -1
 
