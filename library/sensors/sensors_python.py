@@ -18,18 +18,23 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-# This file will use Python libraries (psutil, GPUtil, etc.) to get hardware sensors
+# This file will use Python libraries (psutil, pynvml, etc.) to get hardware sensors
 # For all platforms (Linux, Windows, macOS) but not all HW is supported
 
 import math
 import platform
 import sys
+import threading
 from collections import namedtuple
 from enum import IntEnum, auto
 from typing import Tuple
 
 # Nvidia GPU
-import GPUtil
+try:
+    import pynvml  # nvidia-ml-py / nvidia-ml-py3, in-process NVML queries (no nvidia-smi subprocess)
+except ImportError:
+    pynvml = None
+
 # CPU & disk sensors
 import psutil
 
@@ -242,20 +247,83 @@ class Gpu(sensors.Gpu):
 
 
 class GpuNvidia(sensors.Gpu):
+    _nvml_initialized = False
+    _init_lock = threading.Lock()
+
+    @classmethod
+    def _devices(cls) -> list:
+        """Initialize NVML once and return the available device handles ([] if no NVML / no NVIDIA driver).
+
+        Unlike GPUtil, which launched an nvidia-smi process for every sample, NVML runs in-process.
+        Spawning nvidia-smi while the Windows session was shutting down made it fail to initialize
+        (0xc0000142) and pop up error dialogs on shutdown.
+        """
+        if pynvml is None:
+            logger.warning("Nvidia GPU support requires the nvidia-ml-py package (pip install nvidia-ml-py)")
+            return []
+        try:
+            with cls._init_lock:
+                if not cls._nvml_initialized:
+                    pynvml.nvmlInit()
+                    cls._nvml_initialized = True
+            count = pynvml.nvmlDeviceGetCount()
+        except Exception as e:
+            logger.warning("NVML is not available: %s", e)
+            return []
+
+        # Handles can go stale after a driver reset. A denied device must not hide its peers.
+        devices = []
+        for index in range(count):
+            try:
+                devices.append(pynvml.nvmlDeviceGetHandleByIndex(index))
+            except Exception as e:
+                logger.debug("Skipping Nvidia GPU %d: %s", index, e)
+        return devices
+
+    @staticmethod
+    def _memory_info(device):
+        # v1 includes driver-reserved memory in used. v2 reports it separately, like nvidia-smi.
+        if hasattr(pynvml, "nvmlMemory_v2"):
+            try:
+                return pynvml.nvmlDeviceGetMemoryInfo(device, version=pynvml.nvmlMemory_v2)
+            except pynvml.NVMLError as e:
+                if e.value not in (pynvml.NVML_ERROR_FUNCTION_NOT_FOUND, pynvml.NVML_ERROR_NOT_SUPPORTED,
+                                   pynvml.NVML_ERROR_ARGUMENT_VERSION_MISMATCH):
+                    raise
+        return pynvml.nvmlDeviceGetMemoryInfo(device)
+
     @staticmethod
     def stats() -> Tuple[
         float, float, float, float, float]:  # load (%) / used mem (%) / used mem (Mb) / total mem (Mb) / temp (°C)
-        # Unlike other sensors, Nvidia GPU with GPUtil pulls in all the stats at once
-        nvidia_gpus = GPUtil.getGPUs()
+        # Unlike other sensors, Nvidia GPU with NVML pulls in all the stats at once
+        memory_used_all = []
+        memory_total_all = []
+        load_all = []
+        temperature_all = []
+        for device in GpuNvidia._devices():
+            try:
+                memory = GpuNvidia._memory_info(device)
+                memory_used_all.append(memory.used / 1024 / 1024)
+                memory_total_all.append(memory.total / 1024 / 1024)
+            except:
+                pass
+
+            try:
+                load_all.append(pynvml.nvmlDeviceGetUtilizationRates(device).gpu)
+            except:
+                pass
+
+            try:
+                temperature_all.append(pynvml.nvmlDeviceGetTemperature(device, pynvml.NVML_TEMPERATURE_GPU))
+            except:
+                pass
 
         try:
-            memory_used_all = [item.memoryUsed for item in nvidia_gpus]
             memory_used_mb = sum(memory_used_all) / len(memory_used_all)
         except:
             memory_used_mb = math.nan
 
         try:
-            memory_total_all = [item.memoryTotal for item in nvidia_gpus]
             memory_total_mb = sum(memory_total_all) / len(memory_total_all)
         except:
             memory_total_mb = math.nan
@@ -266,13 +334,11 @@ class GpuNvidia(sensors.Gpu):
             memory_percentage = math.nan
 
         try:
-            load_all = [item.load for item in nvidia_gpus]
-            load = (sum(load_all) / len(load_all)) * 100
+            load = sum(load_all) / len(load_all)
         except:
             load = math.nan
 
         try:
-            temperature_all = [item.temperature for item in nvidia_gpus]
             temperature = sum(temperature_all) / len(temperature_all)
         except:
             temperature = math.nan
@@ -305,10 +371,7 @@ class GpuNvidia(sensors.Gpu):
 
     @staticmethod
     def is_available() -> bool:
-        try:
-            return len(GPUtil.getGPUs()) > 0
-        except:
-            return False
+        return len(GpuNvidia._devices()) > 0
 
 
 class GpuAmd(sensors.Gpu):

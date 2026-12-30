@@ -243,8 +243,7 @@ if __name__ == "__main__":
         scheduler.CPULoad(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.CPUTemperature(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.CPUFanSpeed(); time.sleep(DELAY_BETWEEN_THREADS)
-        if stats.Gpu.is_available():
-            scheduler.GpuStats(); time.sleep(DELAY_BETWEEN_THREADS)
+        scheduler.GpuStats(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.MemoryStats(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.DiskStats(); time.sleep(DELAY_BETWEEN_THREADS)
         scheduler.NetStats(); time.sleep(DELAY_BETWEEN_THREADS)

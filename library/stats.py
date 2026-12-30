@@ -386,6 +386,9 @@ class Gpu:
     @classmethod
     def stats(cls):
         load, memory_percentage, memory_used_mb, total_memory_mb, temperature = sensors.Gpu.stats()
+        # An unavailable sample must not permanently disable the theme's GPU widgets.
+        if all(math.isnan(value) for value in (load, memory_percentage, memory_used_mb, total_memory_mb, temperature)):
+            return
         fps = sensors.Gpu.fps()
         fan_percent = sensors.Gpu.fan_percent()
         freq_ghz = sensors.Gpu.frequency() / 1000
