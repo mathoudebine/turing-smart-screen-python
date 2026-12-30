@@ -121,11 +121,23 @@ def CPUFanSpeed():
     stats.CPU.fan_speed()
 
 
+_gpu_detected = False
+_gpu_retry_at = 0.0
+
+
 @async_job("GPU_Stats")
 @schedule(timedelta(seconds=config.THEME_DATA['STATS'].get('GPU', {}).get("INTERVAL", 0)).total_seconds())
 def GpuStats():
     """ Refresh the GPU Stats """
-    # logger.debug("Refresh GPU Stats")
+    global _gpu_detected, _gpu_retry_at
+    # A driver may not be ready at startup. Avoid probing on every tick on systems without a GPU.
+    if not _gpu_detected:
+        if time.monotonic() < _gpu_retry_at:
+            return
+        _gpu_detected = stats.Gpu.is_available()
+        if not _gpu_detected:
+            _gpu_retry_at = time.monotonic() + 60
+            return
     stats.Gpu.stats()
 
 

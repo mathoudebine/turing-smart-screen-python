@@ -24,6 +24,7 @@
 import math
 import platform
 import sys
+import threading
 from collections import namedtuple
 from enum import IntEnum, auto
 from typing import Tuple
@@ -246,7 +247,8 @@ class Gpu(sensors.Gpu):
 
 
 class GpuNvidia(sensors.Gpu):
-    _nvml_devices = None
+    _nvml_initialized = False
+    _init_lock = threading.Lock()
 
     @classmethod
     def _devices(cls) -> list:
@@ -256,19 +258,39 @@ class GpuNvidia(sensors.Gpu):
         Spawning nvidia-smi while the Windows session was shutting down made it fail to initialize
         (0xc0000142) and pop up error dialogs on shutdown.
         """
-        if cls._nvml_devices is None:
-            cls._nvml_devices = []
-            if pynvml is None:
-                logger.warning("Nvidia GPU support requires the nvidia-ml-py package (pip install nvidia-ml-py)")
-            else:
-                try:
+        if pynvml is None:
+            logger.warning("Nvidia GPU support requires the nvidia-ml-py package (pip install nvidia-ml-py)")
+            return []
+        try:
+            with cls._init_lock:
+                if not cls._nvml_initialized:
                     pynvml.nvmlInit()
-                    cls._nvml_devices = [pynvml.nvmlDeviceGetHandleByIndex(index)
-                                         for index in range(pynvml.nvmlDeviceGetCount())]
-                except Exception as e:
-                    logger.warning("NVML is not available: %s", e)
-                    cls._nvml_devices = []
-        return cls._nvml_devices
+                    cls._nvml_initialized = True
+            count = pynvml.nvmlDeviceGetCount()
+        except Exception as e:
+            logger.warning("NVML is not available: %s", e)
+            return []
+
+        # Handles can go stale after a driver reset. A denied device must not hide its peers.
+        devices = []
+        for index in range(count):
+            try:
+                devices.append(pynvml.nvmlDeviceGetHandleByIndex(index))
+            except Exception as e:
+                logger.debug("Skipping Nvidia GPU %d: %s", index, e)
+        return devices
+
+    @staticmethod
+    def _memory_info(device):
+        # v1 includes driver-reserved memory in used. v2 reports it separately, like nvidia-smi.
+        if hasattr(pynvml, "nvmlMemory_v2"):
+            try:
+                return pynvml.nvmlDeviceGetMemoryInfo(device, version=pynvml.nvmlMemory_v2)
+            except pynvml.NVMLError as e:
+                if e.value not in (pynvml.NVML_ERROR_FUNCTION_NOT_FOUND, pynvml.NVML_ERROR_NOT_SUPPORTED,
+                                   pynvml.NVML_ERROR_ARGUMENT_VERSION_MISMATCH):
+                    raise
+        return pynvml.nvmlDeviceGetMemoryInfo(device)
 
     @staticmethod
     def stats() -> Tuple[
@@ -280,7 +302,7 @@ class GpuNvidia(sensors.Gpu):
         temperature_all = []
         for device in GpuNvidia._devices():
             try:
-                memory = pynvml.nvmlDeviceGetMemoryInfo(device)
+                memory = GpuNvidia._memory_info(device)
                 memory_used_all.append(memory.used / 1024 / 1024)
                 memory_total_all.append(memory.total / 1024 / 1024)
             except:
